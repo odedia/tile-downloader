@@ -6,11 +6,11 @@ export function AcceptEULAAndDownload(arg1:string,arg2:number,arg3:number,arg4:s
 
 export function CancelDownload(arg1:number):Promise<void>;
 
-export function DownloadFileWithOM(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:number):Promise<void>;
+export function DownloadFileWithOM(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:number,arg7:string):Promise<void>;
 
-export function DownloadOpsManagerWithOM(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:number):Promise<void>;
+export function DownloadOpsManagerWithOM(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:number,arg7:string):Promise<void>;
 
-export function DownloadStemcellWithOM(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:number):Promise<void>;
+export function DownloadStemcellWithOM(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:number,arg7:string):Promise<void>;
 
 export function GetAPIToken():Promise<string>;
 

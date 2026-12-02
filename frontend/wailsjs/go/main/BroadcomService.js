@@ -10,16 +10,16 @@ export function CancelDownload(arg1) {
   return window['go']['main']['BroadcomService']['CancelDownload'](arg1);
 }
 
-export function DownloadFileWithOM(arg1, arg2, arg3, arg4, arg5, arg6) {
-  return window['go']['main']['BroadcomService']['DownloadFileWithOM'](arg1, arg2, arg3, arg4, arg5, arg6);
+export function DownloadFileWithOM(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['BroadcomService']['DownloadFileWithOM'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
-export function DownloadOpsManagerWithOM(arg1, arg2, arg3, arg4, arg5, arg6) {
-  return window['go']['main']['BroadcomService']['DownloadOpsManagerWithOM'](arg1, arg2, arg3, arg4, arg5, arg6);
+export function DownloadOpsManagerWithOM(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['BroadcomService']['DownloadOpsManagerWithOM'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
-export function DownloadStemcellWithOM(arg1, arg2, arg3, arg4, arg5, arg6) {
-  return window['go']['main']['BroadcomService']['DownloadStemcellWithOM'](arg1, arg2, arg3, arg4, arg5, arg6);
+export function DownloadStemcellWithOM(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['BroadcomService']['DownloadStemcellWithOM'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
 export function GetAPIToken() {

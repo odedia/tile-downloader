@@ -115,7 +115,8 @@
         progress: data.progress,
         downloaded: data.downloaded,
         total: data.total,
-        fileSize: data.totalSize || downloads[data.fileID]?.fileSize // Update file size if provided by OM CLI
+        fileSize: data.totalSize || downloads[data.fileID]?.fileSize, // Update file size if provided by OM CLI
+        status: data.status
       };
       downloads = downloads; // Trigger reactivity
     });
@@ -437,7 +438,7 @@
     plannerLoading = true;
     try {
       const releases = await GetProductReleases('ops-manager');
-      opsManagerReleases = releases.sort((a, b) => b.version.localeCompare(a.version));
+      opsManagerReleases = releases.sort((a, b) => compareVersions(b.version, a.version));
     } catch (e) {
       plannerError = 'Failed to load Ops Manager releases: ' + e.toString();
     } finally {
@@ -597,6 +598,19 @@
 
       // Product slugs we want to recommend
       const targetProducts = [
+        // Standalone CF CLI bundle. TAS 11 releases no longer include the CLI, and its 11.x
+        // releases declare no dependencies, so it is matched on the TAS major.minor version.
+        // Skipped when the selected TAS release already bundles a CF CLI.
+        ...(cfCLI.length === 0 ? [{
+          slug: 'tanzu-cf-cli',
+          name: 'Tanzu CF CLI',
+          priority: 0.6,
+          matchTasMinorWhenNoDependencies: true,
+          isMainFile: (file) => {
+            const key = (file.aws_object_key || '').toLowerCase().split('/').pop();
+            return key.startsWith('cf-cli-') && key.endsWith('.zip');
+          }
+        }] : []),
         { slug: 'vmware-postgres-for-tas', name: 'Postgres', priority: 1 },
         { slug: 'genai-for-tas', name: 'AI Services (GenAI)', priority: 2 },
         { slug: 'p-rabbitmq', name: 'RabbitMQ', priority: 3 },
@@ -612,13 +626,58 @@
         { slug: 'dataflow', name: 'Tanzu Data Flow', priority: 13 },
         { slug: 'stemcells-ubuntu-jammy', name: 'Stemcells (Ubuntu Jammy)', priority: 14 },
         { slug: 'credhub-service-broker', name: 'Credhub', priority: 15 },
-        { slug: 'p-scheduler', name: 'Scheduler', priority: 16 },
+        // Tanzu Hub
+        { slug: 'tanzu-hub', name: 'Tanzu Hub', priority: 17 },
+        { slug: 'tas-hub-collector', name: 'Platform Services for Hub', priority: 18 },
+        { slug: 'service-publisher', name: 'Service Publisher', priority: 19 },
+        // Kubernetes on Tanzu Platform (11.x)
+        { slug: 'embedded-kubernetes', name: 'Embedded Kubernetes', priority: 20 },
+        { slug: 'vks-provider', name: 'VKS Provider', priority: 21 },
+        // Operator-based data services (11.x)
+        { slug: 'postgres-operator-tile', name: 'Postgres Operator', priority: 22 },
+        { slug: 'mysql-operator-tile', name: 'MySQL Operator', priority: 23 },
+        { slug: 'rabbitmq-operator-tile', name: 'RabbitMQ Operator', priority: 24 },
+        { slug: 'valkey-operator-tile', name: 'Valkey Operator', priority: 25 },
+        { slug: 'gemfire-operator-tile', name: 'GemFire Operator', priority: 26 },
+        { slug: 'greenplum-operator-tile', name: 'Greenplum Operator', priority: 27 },
+        { slug: 'data-ingestion-operator-tile', name: 'Data Ingestion Pipeline', priority: 28 },
+        // Service tiles introduced with Tanzu Platform 11 (Kafka also has 10.4.x releases)
+        { slug: 'kafka-tile', name: 'Apache Kafka', priority: 29 },
+        { slug: 'airflow-tile', name: 'Apache Airflow', priority: 30 },
+        { slug: 'cassandra-tile', name: 'Apache Cassandra', priority: 31 },
+        { slug: 'couchdb-tile', name: 'Apache CouchDB', priority: 32 },
+        { slug: 'nifi-tile', name: 'Apache NiFi', priority: 33 },
+        { slug: 'solr-tile', name: 'Apache Solr', priority: 34 },
+        { slug: 'spark-tile', name: 'Apache Spark', priority: 35 },
+        { slug: 'zookeeper-tile', name: 'Apache ZooKeeper', priority: 36 },
+        { slug: 'clickhouse-tile', name: 'ClickHouse', priority: 37 },
+        { slug: 'dremio-tile', name: 'Dremio', priority: 38 },
+        { slug: 'etcd-tile', name: 'Etcd', priority: 39 },
+        { slug: 'influxdb-core-tile', name: 'InfluxDB Core', priority: 40 },
+        { slug: 'jaeger-tile', name: 'Jaeger', priority: 41 },
+        { slug: 'janusgraph-tile', name: 'JanusGraph', priority: 42 },
+        { slug: 'keydb-tile', name: 'KeyDB', priority: 43 },
+        { slug: 'memcached-tile', name: 'Memcached', priority: 44 },
+        { slug: 'nats-tile', name: 'NATS', priority: 45 },
+        { slug: 'neo4j-tile', name: 'Neo4j', priority: 46 },
+        { slug: 'opensearch-tile', name: 'OpenSearch', priority: 47 },
+        { slug: 'scylladb-tile', name: 'ScyllaDB', priority: 48 },
+        { slug: 'seaweedfs-tile', name: 'SeaweedFS', priority: 49 },
+        { slug: 'telegraf-tile', name: 'Telegraf', priority: 50 },
+        { slug: 'versity-s3-gateway-tile', name: 'Versity S3 Gateway', priority: 51 },
+        { slug: 'victoriametrics-tile', name: 'VictoriaMetrics', priority: 52 },
       ];
 
-      // For each tile, check which of its releases are compatible with our selected TAS version
-      for (const target of targetProducts) {
+      // True if `version` satisfies at least one of the given dependency specifiers
+      const satisfiesAny = (deps, version) => deps.some(dep =>
+        dep.specifier.split(',').map(s => s.trim()).some(spec => versionMatchesSpecifier(version, spec))
+      );
+
+      // For each tile, check which of its releases are compatible with our selected TAS version.
+      // Tiles are checked a few at a time to keep the planner responsive with a long tile list.
+      let checkedCount = 0;
+      const checkTarget = async (target) => {
         try {
-          plannerLoadingMessage = `Checking ${target.name}...`;
           console.log(`\nChecking ${target.name} (${target.slug})...`);
 
           // Get all releases for this tile
@@ -662,26 +721,32 @@
                   d.product.name.toLowerCase().includes('tanzu application service')
                 );
 
-                if (tasDependencies.length > 0) {
-                  const allSpecifiers = tasDependencies.map(d => d.specifier).join(', ');
-                  console.log(`${target.name} v${tileRelease.version} requires TAS: ${allSpecifiers}`);
+                // Some tiles (e.g. Tanzu Hub) only declare an Ops Manager dependency
+                const opsManagerDependencies = tileDependencySpecifiers.filter(d =>
+                  d.product.slug === 'ops-manager'
+                );
 
-                  // Check if our selected TAS version matches ANY of the TAS dependency specifiers
-                  const isCompatible = tasDependencies.some(dep => {
-                    // Each specifier might also be comma-separated (though usually not)
-                    const specs = dep.specifier.split(',').map(s => s.trim());
-                    return specs.some(spec => versionMatchesSpecifier(selectedElasticRuntime.version, spec));
-                  });
+                if (tasDependencies.length > 0 || opsManagerDependencies.length > 0) {
+                  console.log(`${target.name} v${tileRelease.version} requires TAS: ${tasDependencies.map(d => d.specifier).join(', ') || '(none)'}; Ops Manager: ${opsManagerDependencies.map(d => d.specifier).join(', ') || '(none)'}`);
 
-                  if (isCompatible) {
-                    console.log(`✓ ${target.name} v${tileRelease.version} IS compatible with TAS ${selectedElasticRuntime.version}`);
+                  // Every declared platform dependency must be satisfied by the selected versions
+                  const tasOk = tasDependencies.length === 0 || satisfiesAny(tasDependencies, selectedElasticRuntime.version);
+                  const opsManagerOk = opsManagerDependencies.length === 0 || satisfiesAny(opsManagerDependencies, selectedOpsManager.version);
+
+                  if (tasOk && opsManagerOk) {
+                    console.log(`✓ ${target.name} v${tileRelease.version} IS compatible with TAS ${selectedElasticRuntime.version} / Ops Manager ${selectedOpsManager.version}`);
                     compatibleRelease = tileRelease;
                     break; // Found the latest compatible version
                   } else {
-                    console.log(`✗ ${target.name} v${tileRelease.version} not compatible with TAS ${selectedElasticRuntime.version}`);
+                    console.log(`✗ ${target.name} v${tileRelease.version} not compatible with TAS ${selectedElasticRuntime.version} / Ops Manager ${selectedOpsManager.version}`);
                   }
+                } else if (target.matchTasMinorWhenNoDependencies &&
+                           versionMatchesSpecifier(tileRelease.version, selectedElasticRuntime.version.split('.').slice(0, 2).join('.') + '.*')) {
+                  console.log(`✓ ${target.name} v${tileRelease.version} matches TAS ${selectedElasticRuntime.version} by major.minor version`);
+                  compatibleRelease = tileRelease;
+                  break;
                 } else {
-                  console.log(`${target.name} v${tileRelease.version} has no TAS dependency specified`);
+                  console.log(`${target.name} v${tileRelease.version} has no TAS or Ops Manager dependency specified`);
                 }
               } catch (e) {
                 console.log(`Error checking ${target.name} v${tileRelease.version}:`, e);
@@ -706,7 +771,9 @@
 
               let isMainFile = false;
 
-              if (isStemcellProduct) {
+              if (target.isMainFile) {
+                isMainFile = target.isMainFile(file);
+              } else if (isStemcellProduct) {
                 // Only vSphere stemcells
                 if (fileName.includes('vsphere')) {
                   isMainFile = true;
@@ -747,11 +814,19 @@
               actualSlug: target.slug // Store for download operations
             });
           } else {
-            console.log(`No compatible version of ${target.name} found for TAS ${release.version}`);
+            console.log(`No compatible version of ${target.name} found for TAS ${selectedElasticRuntime.version}`);
           }
         } catch (e) {
           console.log(`Could not load ${target.name}:`, e);
+        } finally {
+          checkedCount++;
+          plannerLoadingMessage = `Checking tiles... (${checkedCount}/${targetProducts.length})`;
         }
+      };
+
+      const CONCURRENCY = 6;
+      for (let i = 0; i < targetProducts.length; i += CONCURRENCY) {
+        await Promise.all(targetProducts.slice(i, i + CONCURRENCY).map(checkTarget));
       }
 
       console.log('\nRecommended products:', recommendedProducts);
@@ -789,98 +864,66 @@
   }
 
   function versionMatchesSpecifier(version, specifier) {
-    // Strip any build metadata from version (like +LTS-T)
-    const cleanVersion = version.split('+')[0].split('-')[0];
+    // Numeric, semver-style matching so 10.x/11.x compare correctly against 2.x/3.x.
+    const cleanVersion = version.split('+')[0].split('-')[0].trim();
+    const spec = specifier.trim();
 
-    console.log(`Checking if "${cleanVersion}" (from "${version}") matches "${specifier}"`);
+    if (spec === '' || spec === '*') return true;
 
-    // Check for version range (e.g., "2.11.16 - 2.11.58")
-    if (specifier.includes(' - ')) {
-      const [minVer, maxVer] = specifier.split(' - ').map(v => v.trim());
-      const matches = cleanVersion >= minVer && cleanVersion <= maxVer;
-      console.log(`Range ${minVer} - ${maxVer}: ${minVer} <= ${cleanVersion} <= ${maxVer}? ${matches}`);
-      return matches;
+    // Range: "2.11.16 - 2.11.58"
+    if (spec.includes(' - ')) {
+      const [minVer, maxVer] = spec.split(' - ').map(v => v.trim());
+      return compareVersions(cleanVersion, minVer) >= 0 && compareVersions(cleanVersion, maxVer) <= 0;
     }
 
-    // Check if a version satisfies a specifier
-    if (specifier.startsWith('~>')) {
-      const baseVersion = specifier.replace('~>', '').trim();
-      const baseParts = baseVersion.split('.');
-      const versionParts = cleanVersion.split('.');
-
-      const baseMajor = parseInt(baseParts[0]);
-      const baseMinor = baseParts[1] ? parseInt(baseParts[1]) : 0;
-      const vMajor = parseInt(versionParts[0]);
-      const vMinor = versionParts[1] ? parseInt(versionParts[1]) : 0;
-
-      if (baseParts.length === 1) {
-        // ~> 3 means >= 3.0 and < 4.0
-        const matches = vMajor === baseMajor;
-        console.log(`~> ${baseVersion}: major ${vMajor} === ${baseMajor}? ${matches}`);
-        return matches;
-      } else {
-        // ~> 3.0 means >= 3.0 and < 3.1
-        const matches = vMajor === baseMajor && vMinor === baseMinor;
-        console.log(`~> ${baseVersion}: ${vMajor}.${vMinor} === ${baseMajor}.${baseMinor}? ${matches}`);
-        return matches;
+    // Pessimistic (RubyGems/BOSH semantics): all but the last written part must match,
+    // and the version must be >= the base.
+    //   "~> 3"     => major 3
+    //   "~> 3.0"   => >= 3.0, < 4.0   (e.g. stemcell "~>1.44" accepts 1.9073)
+    //   "~> 3.0.5" => >= 3.0.5, < 3.1
+    if (spec.startsWith('~>')) {
+      const base = spec.slice(2).trim();
+      const baseParts = base.split('.').map(p => parseInt(p) || 0);
+      const vParts = cleanVersion.split('.').map(p => parseInt(p) || 0);
+      const prefixLen = Math.max(1, baseParts.length - 1);
+      for (let i = 0; i < prefixLen; i++) {
+        if ((vParts[i] || 0) !== baseParts[i]) return false;
       }
-    } else if (specifier.startsWith('>=')) {
-      const minVersion = specifier.replace('>=', '').trim();
-      const matches = cleanVersion >= minVersion;
-      console.log(`>= ${minVersion}: ${cleanVersion} >= ${minVersion}? ${matches}`);
-      return matches;
-    } else if (specifier.includes('*')) {
-      // Convert version pattern like "6.0.*" to regex
-      // Replace dots with escaped dots, then replace * with digit pattern
-      const escapedPattern = specifier.replace(/\./g, '\\.').replace(/\*/g, '\\d+');
-      const regex = new RegExp(`^${escapedPattern}$`);
-      const matches = regex.test(cleanVersion);
-      console.log(`Pattern ${specifier}: ${cleanVersion} matches /${escapedPattern}/? ${matches}`);
-      return matches;
-    } else {
-      // Exact match
-      const matches = cleanVersion === specifier;
-      console.log(`Exact: ${cleanVersion} === ${specifier}? ${matches}`);
-      return matches;
+      return compareVersions(cleanVersion, base) >= 0;
     }
+
+    // Comparison operators
+    const opMatch = spec.match(/^(>=|<=|>|<|=)\s*(.+)$/);
+    if (opMatch) {
+      const cmp = compareVersions(cleanVersion, opMatch[2].trim());
+      switch (opMatch[1]) {
+        case '>=': return cmp >= 0;
+        case '<=': return cmp <= 0;
+        case '>': return cmp > 0;
+        case '<': return cmp < 0;
+        case '=': return cmp === 0;
+      }
+    }
+
+    // Wildcard: "10.*", "6.0.*", "10.*.*" — everything after the wildcard matches anything
+    if (spec.includes('*')) {
+      const specParts = spec.split('.');
+      const vParts = cleanVersion.split('.');
+      for (let i = 0; i < specParts.length; i++) {
+        if (specParts[i] === '*') return true;
+        if ((parseInt(vParts[i]) || 0) !== (parseInt(specParts[i]) || 0)) return false;
+      }
+      return true;
+    }
+
+    // Exact match (numeric, so "3.0" == "3.0.0")
+    return compareVersions(cleanVersion, spec) === 0;
   }
 
   function filterReleasesBySpecifier(releases, specifier) {
-    // Parse specifier (e.g., "~> 3.0", ">=2.11", "2.10.*")
-    // For simplicity, we'll implement basic version matching
-
-    if (specifier.startsWith('~>')) {
-      // Pessimistic version constraint: ~> 3.0 means >= 3.0 and < 4.0
-      const baseVersion = specifier.replace('~>', '').trim();
-      const parts = baseVersion.split('.');
-      const major = parseInt(parts[0]);
-      const minor = parts[1] ? parseInt(parts[1]) : 0;
-
-      return releases.filter(r => {
-        const vParts = r.version.split('.');
-        const vMajor = parseInt(vParts[0]);
-        const vMinor = vParts[1] ? parseInt(vParts[1]) : 0;
-
-        if (parts.length === 1) {
-          // ~> 3 means >= 3.0 and < 4.0
-          return vMajor === major;
-        } else {
-          // ~> 3.0 means >= 3.0 and < 3.1
-          return vMajor === major && vMinor === minor;
-        }
-      }).sort((a, b) => b.version.localeCompare(a.version));
-    } else if (specifier.startsWith('>=')) {
-      const minVersion = specifier.replace('>=', '').trim();
-      return releases.filter(r => r.version >= minVersion).sort((a, b) => b.version.localeCompare(a.version));
-    } else if (specifier.includes('*')) {
-      // Wildcard: 2.10.*
-      const pattern = specifier.replace(/\*/g, '.*');
-      const regex = new RegExp(`^${pattern}$`);
-      return releases.filter(r => regex.test(r.version)).sort((a, b) => b.version.localeCompare(a.version));
-    } else {
-      // Exact match
-      return releases.filter(r => r.version === specifier);
-    }
+    return releases
+      .filter(r => versionMatchesSpecifier(r.version, specifier))
+      .sort((a, b) => compareVersions(b.version, a.version));
   }
 
   function backToPlannerStep(step) {

@@ -515,7 +515,7 @@ func (b *BroadcomService) GetReleaseFiles(productSlug string, releaseID int) ([]
 }
 
 // DownloadStemcellWithOM downloads a stemcell using the OM CLI
-func (b *BroadcomService) DownloadStemcellWithOM(productSlug string, releaseVersion string, fileName string, awsObjectKey string, savePath string, fileID int) error {
+func (b *BroadcomService) DownloadStemcellWithOM(productSlug string, releaseVersion string, fileName string, awsObjectKey string, savePath string, fileID int, expectedSHA256 string) error {
 	if b.apiToken == "" {
 		return fmt.Errorf("API token not set")
 	}
@@ -685,6 +685,11 @@ func (b *BroadcomService) DownloadStemcellWithOM(productSlug string, releaseVers
 		return fmt.Errorf("om download-product (stemcell) failed: %w", err)
 	}
 
+	// om leaves the file as .partial on Windows; verify it and finish the rename
+	if err := b.finalizeOMDownload(outputDir, awsObjectKey, expectedSHA256, fileID); err != nil {
+		return err
+	}
+
 	// Emit completion event
 	runtime.EventsEmit(b.ctx, "download-complete", map[string]interface{}{
 		"fileID": fileID,
@@ -695,7 +700,7 @@ func (b *BroadcomService) DownloadStemcellWithOM(productSlug string, releaseVers
 }
 
 // DownloadOpsManagerWithOM downloads an Ops Manager file using the OM CLI
-func (b *BroadcomService) DownloadOpsManagerWithOM(productSlug string, releaseVersion string, fileName string, awsObjectKey string, savePath string, fileID int) error {
+func (b *BroadcomService) DownloadOpsManagerWithOM(productSlug string, releaseVersion string, fileName string, awsObjectKey string, savePath string, fileID int, expectedSHA256 string) error {
 	if b.apiToken == "" {
 		return fmt.Errorf("API token not set")
 	}
@@ -865,6 +870,11 @@ func (b *BroadcomService) DownloadOpsManagerWithOM(productSlug string, releaseVe
 		return fmt.Errorf("om download-product (ops-manager) failed: %w", err)
 	}
 
+	// om leaves the file as .partial on Windows; verify it and finish the rename
+	if err := b.finalizeOMDownload(outputDir, awsObjectKey, expectedSHA256, fileID); err != nil {
+		return err
+	}
+
 	// Emit completion event
 	runtime.EventsEmit(b.ctx, "download-complete", map[string]interface{}{
 		"fileID": fileID,
@@ -875,7 +885,7 @@ func (b *BroadcomService) DownloadOpsManagerWithOM(productSlug string, releaseVe
 }
 
 // DownloadFileWithOM downloads a product file using the OM CLI
-func (b *BroadcomService) DownloadFileWithOM(productSlug string, releaseVersion string, fileName string, awsObjectKey string, savePath string, fileID int) error {
+func (b *BroadcomService) DownloadFileWithOM(productSlug string, releaseVersion string, fileName string, awsObjectKey string, savePath string, fileID int, expectedSHA256 string) error {
 	if b.apiToken == "" {
 		return fmt.Errorf("API token not set")
 	}
@@ -1044,6 +1054,11 @@ func (b *BroadcomService) DownloadFileWithOM(productSlug string, releaseVersion 
 		return fmt.Errorf("om download-product failed: %w", err)
 	}
 
+	// om leaves the file as .partial on Windows; verify it and finish the rename
+	if err := b.finalizeOMDownload(outputDir, awsObjectKey, expectedSHA256, fileID); err != nil {
+		return err
+	}
+
 	// Emit completion event only if not cancelled
 	runtime.EventsEmit(b.ctx, "download-complete", map[string]interface{}{
 		"fileID": fileID,
@@ -1172,10 +1187,12 @@ func (b *BroadcomService) AcceptEULAAndDownload(productSlug string, releaseID in
 
 	var fileName string
 	var awsObjectKey string
+	var expectedSHA256 string
 	for _, file := range files {
 		if file.ID == fileID {
 			fileName = file.Name
 			awsObjectKey = file.AWSObjectKey
+			expectedSHA256 = file.SHA256
 			break
 		}
 	}
@@ -1189,7 +1206,7 @@ func (b *BroadcomService) AcceptEULAAndDownload(productSlug string, releaseID in
 	isStemcell := strings.Contains(strings.ToLower(productSlug), "stemcell")
 
 	if isStemcell {
-		return b.DownloadStemcellWithOM(productSlug, releaseVersion, fileName, awsObjectKey, savePath, fileID)
+		return b.DownloadStemcellWithOM(productSlug, releaseVersion, fileName, awsObjectKey, savePath, fileID, expectedSHA256)
 	}
 
 	// Check if this is an Ops Manager product
@@ -1197,9 +1214,9 @@ func (b *BroadcomService) AcceptEULAAndDownload(productSlug string, releaseID in
 	isOpsManager := strings.Contains(strings.ToLower(productSlug), "ops-manager")
 
 	if isOpsManager {
-		return b.DownloadOpsManagerWithOM(productSlug, releaseVersion, fileName, awsObjectKey, savePath, fileID)
+		return b.DownloadOpsManagerWithOM(productSlug, releaseVersion, fileName, awsObjectKey, savePath, fileID, expectedSHA256)
 	}
 
 	// Use OM CLI to download regular products (tiles)
-	return b.DownloadFileWithOM(productSlug, releaseVersion, fileName, awsObjectKey, savePath, fileID)
+	return b.DownloadFileWithOM(productSlug, releaseVersion, fileName, awsObjectKey, savePath, fileID, expectedSHA256)
 }
